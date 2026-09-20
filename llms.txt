@@ -1,0 +1,88 @@
+# @cloudsignal/mcp-over-mqtt
+
+> MCP (Model Context Protocol) tool servers and clients over an MQTT 5 broker, with per-tool broker-enforced ACL bound to caller identity. Companion to @cloudsignal/agent (A2A over MQTT) — shared namespace and ACL model.
+
+## Install
+npm install @cloudsignal/mcp-over-mqtt @cloudsignal/mqtt-client
+# @cloudsignal/mqtt-client (>=2.2.0) is a PEER dependency — required, not bundled.
+
+## Auth — ASK THE USER FIRST
+Connects via the CloudSignal token service (connectWithToken). credentials object on both server and client.
+1. External IdP (Supabase/Clerk/Auth0/Firebase): { orgId, externalToken: '<IdP JWT>', tokenServiceUrl: 'https://auth.cloudsignal.app' }
+2. Secret key (server-side only; NEVER ship sk_ to browser): { orgId, secretKey: 'sk_your_...', userEmail: 'svc@org.cloudsignal.app', tokenServiceUrl: 'https://auth.cloudsignal.app' }
+NO raw username/password mode. Provide EITHER externalToken OR secretKey+userEmail. orgId + tokenServiceUrl always required.
+Org id format: org_short_id (org_ + 12 chars), e.g. org_k7xm4pqr2n5t.
+
+## Exports
+defineTool(def) -> Tool
+buildToolCard(tool, serverName, namespace, sdkVersion, status) -> ToolCard
+buildTopics(namespace) -> Topics ; normalizeNamespace(ns) -> string
+MCPServer, MCPClient (classes)
+VERSION
+types: Tool, ToolContext, ToolCard, ServerCard, CallRequest, CallResponse, CallStatus, CallErrorType, StreamMessage, StreamMessageType, Topics, MCPServerOptions, MCPClientOptions, CallOptions, MCPServerLogger, MCPClientLogger
+
+## defineTool(def)
+def: { name, description, input_schema, output_schema?, supports_streaming?=false, requires_auth?=true, allowed_callers?: string[], version?, handler(args, ctx) => Promise<unknown> }
+ctx (ToolContext): { call_id, client, stream?(content: string | object): Promise<void> }
+allowed_callers is advisory on the Tool Card; the broker ACL is the real enforcement.
+
+## MCPServer(opts)
+opts (MCPServerOptions): { name, namespace?='a2a/v1', tools: Tool[], broker, credentials, client?, logger?, clientIdPrefix?, debug?, useSharedSubscription?=true }
+await server.start()  // connect + publish retained Server/Tool Cards + subscribe to tool call topics (idempotent)
+await server.stop()   // publish offline cards + disconnect
+server.isOnline: boolean ; server.name ; server.namespace ; server.topics
+
+## MCPClient(opts)
+opts (MCPClientOptions): { clientId, namespace?='a2a/v1', broker, credentials, client?, logger?, debug?, defaultTimeoutMs?=30000 }
+await client.start()
+await client.call<T>(toolName, args, opts?) -> Promise<T>   // opts (CallOptions): { timeoutMs?, onStream?(content) }
+await client.getToolCard(toolName, timeoutMs?=2000) -> ToolCard | null
+await client.stop()
+client.clientId ; client.namespace ; client.topics
+clientId is the identity the broker ACL binds to. Client and server namespace must match.
+
+## credentials (MqttCredentials)
+{ orgId: string, secretKey?: string, userEmail?: string, externalToken?: string, tokenServiceUrl: string }
+
+## Streaming
+Server: defineTool({ supports_streaming: true, handler: async (a, ctx) => { await ctx.stream?.('progress'); return result } })
+Client: await client.call(name, args, { onStream: (partial) => ..., timeoutMs: 120000 })
+
+## First-time provisioning (REQUIRED before the first start(), once per identity)
+A new identity has NO agent_id claim, so every ACL rule with binding: agent_id fails closed for it. agent_id is never inferred from the email address. start() returns void and does not surface the username, so provision out of band BEFORE calling it; authorization is cached up to 5 minutes, so connecting first delays the claim taking effect.
+1. Pre-create the identity with the SAME auth mode it will connect with - these key DIFFERENT rows, and using the wrong one assigns the claim to a row the agent never connects as:
+   secret key   -> POST https://auth.cloudsignal.app/v2/tokens/create   { organization_id, secret_key, user_email }
+   external IdP -> POST https://auth.cloudsignal.app/v2/tokens/exchange { organization_id, token }
+2. Take mqtt_credentials.username ("<generated>@org_..."), strip the "@<orgId>" suffix -> bare username
+3. PATCH https://api.cloudsignal.app/v2/users/{username}/claims  with header Authorization: Bearer sk_...  body {"agent_id":"scout"}
+4. Confirm agent_id is present in the response, then call start().
+Reissuance preserves the claim: it fills only keys the row lacks and never replaces one it holds. DELETE /v2/users/{username}/claims/{key} removes one.
+
+## Quick start (server)
+import { MCPServer, defineTool } from '@cloudsignal/mcp-over-mqtt';
+const tool = defineTool({ name: 'query_watch_configs', description: '...', input_schema: { type: 'object', properties: { platform: { type: 'string' } }, additionalProperties: false }, allowed_callers: ['scout'], handler: async (a, ctx) => ({ configs: [] }) });
+const server = new MCPServer({ name: 'gtm-mcp-server', namespace: 'gtm', tools: [tool], broker: 'mqtts://connect.cloudsignal.app:8883', credentials: { orgId: 'org_k7xm4pqr2n5t', secretKey: 'sk_your_...', userEmail: 'mcp-server@gtm.cloudsignal.app', tokenServiceUrl: 'https://auth.cloudsignal.app' } });
+await server.start();
+
+## Quick start (client)
+import { MCPClient } from '@cloudsignal/mcp-over-mqtt';
+const client = new MCPClient({ clientId: 'scout', namespace: 'gtm', broker: 'mqtts://connect.cloudsignal.app:8883', credentials: { orgId: 'org_k7xm4pqr2n5t', secretKey: 'sk_your_...', userEmail: 'scout@gtm.cloudsignal.app', tokenServiceUrl: 'https://auth.cloudsignal.app' } });
+await client.start();
+const result = await client.call('query_watch_configs', { platform: 'reddit' });
+
+## Hosts
+Native MQTT-over-TLS (servers + Node clients): mqtts://connect.cloudsignal.app:8883
+Browser/WebSocket broker: wss://connect.cloudsignal.app:18885/ (trailing slash required)
+Token service (tokenServiceUrl): https://auth.cloudsignal.app
+Management API: https://api.cloudsignal.app
+REST publish: https://rest-publisher.cloudsignal.app
+No cloudsignal.com.
+
+## Rules
+- Ask the user for auth mode (external IdP token vs secret key) before writing connection code.
+- Never ship sk_ secret keys to the browser; MCP servers are server-side. Browser clients use externalToken.
+- Always install the peer dep @cloudsignal/mqtt-client (>=2.2.0).
+- Use MCPServer/MCPClient/defineTool — never raw mqtt.js (no mqtt.connect, client.on, client.publish).
+- credentials use orgId (not organizationId) and require tokenServiceUrl; EITHER externalToken OR secretKey+userEmail.
+- Client and server must share the same namespace (default 'a2a/v1').
+- Streaming needs supports_streaming on the tool AND onStream on client.call.

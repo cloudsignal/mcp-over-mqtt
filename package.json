@@ -1,0 +1,66 @@
+{
+  "name": "@cloudsignal/mcp-over-mqtt",
+  "version": "0.1.7",
+  "description": "Model Context Protocol (MCP) over MQTT 5 — reference implementation and draft protocol spec, with per-tool broker-enforced ACL.",
+  "type": "module",
+  "main": "dist/index.cjs",
+  "module": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist/",
+    "README.md",
+    "SPEC.md",
+    "PROMPT.md",
+    "llms.txt"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "clean": "rm -rf dist",
+    "prepublishOnly": "npm run clean && npm run build && bash ../scripts/check-publish-safe.sh . && node ../scripts/smoke-test-interop.mjs ."
+  },
+  "keywords": [
+    "mqtt",
+    "mqtt5",
+    "mcp",
+    "model-context-protocol",
+    "ai-agent",
+    "agent-tools",
+    "cloudsignal",
+    "typescript"
+  ],
+  "author": "CloudSignal",
+  "license": "MIT",
+  "homepage": "https://cloudsignal.io",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cloudsignal/mcp-over-mqtt.git"
+  },
+  "bugs": {
+    "url": "https://github.com/cloudsignal/mcp-over-mqtt/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "peerDependencies": {
+    "@cloudsignal/mqtt-client": ">=2.2.5"
+  },
+  "devDependencies": {
+    "@cloudsignal/mqtt-client": "^2.2.5",
+    "@types/node": "^22",
+    "tsup": "^8.5.1",
+    "typescript": "^5.9.3"
+  }
+}
